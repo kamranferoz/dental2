@@ -7,8 +7,15 @@
     // ============================================
     const CONFIG = {
         adminPassword: 'smilecare2025', // Change this in production!
-        adminEmail: 'admin@smilecaredental.com',
+        adminEmail: 'kamranferoz@yahoo.com',
         clinicName: 'SmileCare Dental Clinic',
+        // Google Calendar Integration
+        googleCalendar: {
+            apiKey: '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', // Add your Google Calendar API key
+            clientId: '', // Add your OAuth client ID
+            calendarId: 'primary', // Calendar ID to use
+            enabled: true // Set to true after configuring credentials
+        },
         workingHours: {
             monday: { open: '08:00', close: '18:00', closed: false },
             tuesday: { open: '08:00', close: '18:00', closed: false },
@@ -732,7 +739,576 @@ All our doctors are board-certified and committed to continuing education.`
             `;
         }
 
-        function handleUserMessage(message) {
+        // ============================================
+        // BOOKING FLOW
+        // ============================================
+        function startBookingFlow(initialMessage) {
+            // Store initial state for the booking flow
+            const bookingState = {
+                step: 'service',
+                service: null,
+                preferredDentist: null,
+                date: null,
+                time: null,
+                name: null,
+                email: null,
+                phone: null,
+                patientType: 'new',
+                notes: ''
+            };
+
+            // Determine service based on initial message
+            const msgLower = initialMessage.toLowerCase();
+            if (msgLower.includes('general') || msgLower.includes('checkup') || msgLower.includes('clean')) {
+                bookingState.service = 'general';
+                bookingState.serviceLabel = 'General Dentistry';
+            } else if (msgLower.includes('cosmetic') || msgLower.includes('whiten') || msgLower.includes('veneer')) {
+                bookingState.service = 'cosmetic';
+                bookingState.serviceLabel = 'Cosmetic Dentistry';
+            } else if (msgLower.includes('orthodontics') || msgLower.includes('braces') || msgLower.includes('align')) {
+                bookingState.service = 'orthodontics';
+                bookingState.serviceLabel = 'Orthodontics';
+            } else if (msgLower.includes('implant') || msgLower.includes('implant')) {
+                bookingState.service = 'implants';
+                bookingState.serviceLabel = 'Dental Implants';
+            } else if (msgLower.includes('emergency') || msgLower.includes('urgent') || msgLower.includes('pain')) {
+                bookingState.service = 'emergency';
+                bookingState.serviceLabel = 'Emergency Care';
+            } else if (msgLower.includes('pediatric') || msgLower.includes('child')) {
+                bookingState.service = 'pediatric';
+                bookingState.serviceLabel = 'Pediatric Dentistry';
+            } else {
+                bookingState.service = '';
+                bookingState.serviceLabel = '';
+            }
+
+            // Show first step - select service if not determined
+            if (!bookingState.service) {
+                const typingDiv = document.createElement('div');
+                typingDiv.className = 'message bot-message';
+                typingDiv.innerHTML = `
+                    <div class="message-avatar" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                            <circle cx="12" cy="12" r="10"/>
+                            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                            <line x1="12" y1="17" x2="12.01" y2="17"/>
+                        </svg>
+                    </div>
+                    <div class="message-content">
+                        <p>I'd be happy to help you book an appointment!</p>
+                        <p>First, which service do you need?</p>
+                    </div>
+                `;
+                chatMessages.appendChild(typingDiv);
+                chatMessages.scrollTop = chatMessages.scrollHeight;
+
+                // Add service quick replies
+                chatQuickReplies.innerHTML = `
+                    <button class="quick-reply" data-reply="general" type="button">General Dentistry</button>
+                    <button class="quick-reply" data-reply="cosmetic" type="button">Cosmetic Dentistry</button>
+                    <button class="quick-reply" data-reply="orthodontics" type="button">Orthodontics</button>
+                    <button class="quick-reply" data-reply="emergency" type="button">Emergency Care</button>
+                    <button class="quick-reply" data-reply="pediatric" type="button">Pediatric Dentistry</button>
+                    <button class="quick-reply" data-reply="other" type="button">Other</button>
+                `;
+
+                // Store booking state
+                storeBookingState(bookingState);
+                return;
+            }
+
+            // Continue to next step based on current step
+            switch (bookingState.step) {
+                case 'service':
+                    // Already handled above, move to dentist
+                    bookingState.step = 'dentist';
+                    showDentistOptions(bookingState);
+                    break;
+                case 'dentist':
+                    selectDentist(bookingState);
+                    break;
+                case 'date':
+                    selectDate(bookingState);
+                    break;
+                case 'time':
+                    confirmAppointment(bookingState);
+                    break;
+                case 'confirm':
+                    finalizeAppointment(bookingState);
+                    break;
+            }
+        }
+
+        function storeBookingState(state) {
+            // Store in sessionStorage for this conversation
+            sessionStorage.setItem('smilecare_booking_state', JSON.stringify(state));
+        }
+
+        function getBookingState() {
+            return JSON.parse(sessionStorage.getItem('smilecare_booking_state') || '{}');
+        }
+
+        function showDentistOptions(bookingState) {
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'message bot-message';
+            typingDiv.innerHTML = `
+                <div class="message-avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <div class="message-content">
+                    <p>Great! Which dentist would you prefer?</p>
+                    <p>Our specialists:</p>
+                    <ul>
+                        <li>Dr. Sarah Smith - General &amp; Cosmetic</li>
+                        <li>Dr. Michael Chen - Orthodontics</li>
+                        <li>Dr. Priya Patel - Implants &amp; Surgery</li>
+                        <li>Dr. James Williams - Pediatric</li>
+                    </ul>
+                </div>
+            `;
+            chatMessages.appendChild(typingDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            // Add dentist quick replies
+            chatQuickReplies.innerHTML = `
+                <button class="quick-reply" data-reply="dr-smith" type="button">Dr. Sarah Smith</button>
+                <button class="quick-reply" data-reply="dr-chen" type="button">Dr. Michael Chen</button>
+                <button class="quick-reply" data-reply="dr-patel" type="button">Dr. Priya Patel</button>
+                <button class="quick-reply" data-reply="dr-williams" type="button">Dr. James Williams</button>
+                <button class="quick-reply" data-reply="any" type="button">Any available dentist</button>
+            `;
+        }
+
+        function selectDentist(bookingState) {
+            // This will be called when user clicks a dentist quick reply
+            // We need to handle this in the click listener
+            storeBookingState(bookingState);
+        }
+
+        function handleDentistSelection(reply) {
+            const bookingState = getBookingState();
+            if (reply === 'any') {
+                bookingState.preferredDentist = 'Any available';
+                bookingState.dentistLabel = 'Any available dentist';
+            } else {
+                const dentistMap = {
+                    'dr-smith': 'Dr. Sarah Smith',
+                    'dr-chen': 'Dr. Michael Chen',
+                    'dr-patel': 'Dr. Priya Patel',
+                    'dr-williams': 'Dr. James Williams'
+                };
+                bookingState.preferredDentist = dentistMap[reply] || 'Any available';
+                bookingState.dentistLabel = dentistMap[reply] || 'Any available dentist';
+            }
+            bookingState.step = 'date';
+            storeBookingState(bookingState);
+            showDateOptions(bookingState);
+        }
+
+        function showDateOptions(bookingState) {
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'message bot-message';
+            typingDiv.innerHTML = `
+                <div class="message-avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <div class="message-content">
+                    <p>Which date would you prefer?</p>
+                    <p>Please select a date below:</p>
+                </div>
+            `;
+            chatMessages.appendChild(typingDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            // Generate and show date options
+            const today = new Date();
+            const dates = [];
+            for (let i = 0; i < 7; i++) { // Next 7 days
+                const date = new Date(today);
+                date.setDate(today.getDate() + i);
+                const dayName = date.toLocaleDateString('en-US', { weekday: 'short' });
+                const monthDay = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+                dates.push({ date: date.toISOString().split('T')[0], label: `${dayName}, ${monthDay}` });
+            }
+
+            chatQuickReplies.innerHTML = `
+                ${dates.map(d => `<button class="quick-reply" data-reply="${d.date}" type="button">${d.label}</button>`).join('')}
+                <button class="quick-reply" data-reply="custom" type="button">Custom date</button>
+            `;
+        }
+
+        function handleDateSelection(reply) {
+            const bookingState = getBookingState();
+            if (reply !== 'custom') {
+                bookingState.date = reply;
+            }
+            bookingState.step = 'time';
+            storeBookingState(bookingState);
+            showTimeOptions(bookingState);
+        }
+
+        function showTimeOptions(bookingState) {
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'message bot-message';
+            typingDiv.innerHTML = `
+                <div class="message-avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <div class="message-content">
+                    <p>What time works best for you?</p>
+                    <p>Available time slots will be generated based on the selected date and your chosen dentist.</p>
+                </div>
+            `;
+            chatMessages.appendChild(typingDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            // Generate time slots - simplified for chat
+            const date = bookingState.date ? new Date(bookingState.date + 'T00:00:00') : new Date();
+            const dayName = date.toLocaleDateString('en-US', { weekday: 'long' }).toLowerCase();
+            const hours = CONFIG.workingHours[dayName];
+
+            let timeOptions = [];
+            if (hours && !hours.closed) {
+                const [startH, startM] = hours.open.split(':').map(Number);
+                const [endH, endM] = hours.close.split(':').map(Number);
+                const interval = CONFIG.timeSlots.interval || 30;
+
+                let currentMinutes = startH * 60 + startM;
+                const endMinutes = endH * 60 + endM;
+
+                while (currentMinutes < endMinutes) {
+                    const h = Math.floor(currentMinutes / 60);
+                    const m = currentMinutes % 60;
+                    timeOptions.push(`${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`);
+                    currentMinutes += interval;
+                }
+            }
+
+            chatQuickReplies.innerHTML = `
+                ${timeOptions.slice(0, 8).map(t => `<button class="quick-reply" data-reply="${t}" type="button">${t}</button>`).join('')}
+                ${timeOptions.length > 8 ? `<button class="quick-reply" data-reply="other" type="button">More times...</button>` : ''}
+            `;
+        }
+
+        function handleTimeSelection(reply) {
+            const bookingState = getBookingState();
+            bookingState.time = reply;
+            bookingState.step = 'confirm';
+            storeBookingState(bookingState);
+            confirmAppointment(bookingState);
+        }
+
+        function confirmAppointment(bookingState) {
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'message bot-message';
+            typingDiv.innerHTML = `
+                <div class="message-avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <div class="message-content">
+                    <p>Please confirm your appointment details:</p>
+                    <p><strong>Service:</strong> ${bookingState.serviceLabel || 'Not selected'}</p>
+                    <p><strong>Dentist:</strong> ${bookingState.dentistLabel || 'Not selected'}</p>
+                    <p><strong>Date:</strong> ${bookingState.date ? new Date(bookingState.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : 'Not selected'}</p>
+                    <p><strong>Time:</strong> ${bookingState.time || 'Not selected'}</p>
+                    <p><strong>Patient Type:</strong> ${bookingState.patientType}</p>
+                </div>
+            `;
+            chatMessages.appendChild(typingDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            chatQuickReplies.innerHTML = `
+                <button class="quick-reply" data-reply="confirm-yes" type="button">Yes, book this appointment</button>
+                <button class="quick-reply" data-reply="confirm-no" type="button">No, change details</button>
+            `;
+        }
+
+        function finalizeAppointment(bookingState) {
+            // Create the appointment object
+            const appointment = {
+                id: generateId(),
+                service: bookingState.service || 'general',
+                serviceLabel: bookingState.serviceLabel || 'General Dentistry',
+                dentist: bookingState.preferredDentist || 'Any',
+                dentistLabel: bookingState.dentistLabel || 'Any available',
+                date: bookingState.date || '',
+                time: bookingState.time || '',
+                name: bookingState.name || '',
+                email: bookingState.email || '',
+                phone: bookingState.phone || '',
+                patientType: bookingState.patientType,
+                notes: bookingState.notes || '',
+                status: 'pending',
+                createdAt: new Date().toISOString()
+            };
+
+            // Save appointment
+            state.appointments.unshift(appointment);
+            saveAppointments();
+
+            // Show success message
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'message bot-message';
+            typingDiv.innerHTML = `
+                <div class="message-avatar" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                        <circle cx="12" cy="12" r="10"/>
+                        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <div class="message-content">
+                    <p>🎉 Your appointment has been booked!</p>
+                    <p>We'll confirm your appointment via phone or email within 24 hours.</p>
+                    <p>Appointment details:</p>
+                    <ul>
+                        <li>Service: ${bookingState.serviceLabel || 'General Dentistry'}</li>
+                        <li>Dentist: ${bookingState.dentistLabel || 'Any available'}</li>
+                        <li>Date: ${bookingState.date ? new Date(bookingState.date).toLocaleDateString('en-US') : 'N/A'}</li>
+                        <li>Time: ${bookingState.time || 'N/A'}</li>
+                    </ul>
+                </div>
+            `;
+            chatMessages.appendChild(typingDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            // Store chat message for admin
+            state.messages.unshift({
+                id: generateId(),
+                name: 'Chat Visitor',
+                email: 'unknown',
+                message: 'Booked appointment through chat',
+                botResponse: 'Appointment booked successfully',
+                timestamp: new Date().toISOString(),
+                status: 'unread'
+            });
+            saveMessages();
+
+            // Send email notification
+            sendChatMessageToEmail({
+                name: 'Chat Visitor',
+                email: 'unknown',
+                message: `Appointment booked: ${bookingState.serviceLabel} on ${bookingState.date} at ${bookingState.time} with ${bookingState.dentistLabel}`,
+                timestamp: new Date().toISOString()
+            });
+
+            // Add to Google Calendar if enabled
+            if (CONFIG.googleCalendar.enabled && CONFIG.googleCalendar.apiKey && CONFIG.googleCalendar.clientId) {
+                addToGoogleCalendar(bookingState).then(() => {
+                    showToast('Success', 'Appointment added to Google Calendar', 'success');
+                }).catch(err => {
+                    console.error('Google Calendar error:', err);
+                    showToast('Warning', 'Appointment booked but could not sync to Google Calendar', 'info');
+                });
+            }
+
+            if (state.isAdminLoggedIn && typeof renderAppointments === 'function') {
+                renderAppointments();
+            }
+
+            // Reset booking state and show quick replies
+            sessionStorage.removeItem('smilecare_booking_state');
+            showQuickReplies();
+        }
+
+        // ============================================
+        // GOOGLE CALENDAR INTEGRATION
+        // ============================================
+        async function addToGoogleCalendar(bookingState) {
+            // Check if Google API client is loaded
+            if (typeof gapi === 'undefined' || !gapi.client) {
+                throw new Error('Google API client not loaded');
+            }
+
+            // Initialize Google Calendar API
+            await gapi.client.init({
+                apiKey: CONFIG.googleCalendar.apiKey,
+                clientId: CONFIG.googleCalendar.clientId,
+                discoveryDocs: ['https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest'],
+                scope: 'https://www.googleapis.com/auth/calendar.events'
+            });
+
+            // Check if user is signed in
+            const authInstance = gapi.auth2.getAuthInstance();
+            if (!authInstance.isSignedIn.get()) {
+                await authInstance.signIn();
+            }
+
+            // Create event
+            const startDateTime = `${bookingState.date}T${bookingState.time}:00`;
+            const endDateTime = addMinutes(startDateTime, 60); // 1 hour default
+
+            const event = {
+                summary: `${bookingState.serviceLabel} Appointment`,
+                description: `Appointment booked via SmileCare Chatbot\nDentist: ${bookingState.dentistLabel}\nService: ${bookingState.serviceLabel}\nPatient Type: ${bookingState.patientType}`,
+                start: {
+                    dateTime: startDateTime,
+                    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+                },
+                end: {
+                    dateTime: endDateTime,
+                    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
+                },
+                attendees: [
+                    { email: CONFIG.adminEmail }
+                ],
+                reminders: {
+                    useDefault: false,
+                    overrides: [
+                        { method: 'email', minutes: 24 * 60 }, // 1 day before
+                        { method: 'popup', minutes: 30 } // 30 minutes before
+                    ]
+                }
+            };
+
+            const response = await gapi.client.calendar.events.insert({
+                calendarId: CONFIG.googleCalendar.calendarId,
+                resource: event,
+                sendUpdates: 'all'
+            });
+
+            // Store Google Calendar event ID with appointment
+            const appointment = state.appointments[0];
+            if (appointment) {
+                appointment.googleCalendarEventId = response.result.id;
+                appointment.googleCalendarHtmlLink = response.result.htmlLink;
+                saveAppointments();
+            }
+
+            return response.result;
+        }
+
+        function addMinutes(dateTimeStr, minutes) {
+            const date = new Date(dateTimeStr);
+            date.setMinutes(date.getMinutes() + minutes);
+            return date.toISOString().slice(0, 16); // YYYY-MM-DDTHH:MM
+        }
+
+        function continueBookingFlow(bookingState, message) {
+            const msg = message.toLowerCase();
+
+            // Determine next step based on current step
+            switch (bookingState.step) {
+                case 'service':
+                    // Already handled above, determine service from message
+                    if (/general|checkup|clean/.test(msg)) {
+                        bookingState.service = 'general';
+                        bookingState.serviceLabel = 'General Dentistry';
+                    } else if (/cosmetic|whiten|veneer/.test(msg)) {
+                        bookingState.service = 'cosmetic';
+                        bookingState.serviceLabel = 'Cosmetic Dentistry';
+                    } else if (/orthodontics|braces|align/.test(msg)) {
+                        bookingState.service = 'orthodontics';
+                        bookingState.serviceLabel = 'Orthodontics';
+                    } else if (/implants?|implant/.test(msg)) {
+                        bookingState.service = 'implants';
+                        bookingState.serviceLabel = 'Dental Implants';
+                    } else if (/emergency|urgent|pain/.test(msg)) {
+                        bookingState.service = 'emergency';
+                        bookingState.serviceLabel = 'Emergency Care';
+                    } else if (/pediatric|child/.test(msg)) {
+                        bookingState.service = 'pediatric';
+                        bookingState.serviceLabel = 'Pediatric Dentistry';
+                    } else if (/other/.test(msg)) {
+                        bookingState.service = 'other';
+                        bookingState.serviceLabel = 'Other Service';
+                    }
+                    bookingState.step = 'dentist';
+                    storeBookingState(bookingState);
+                    showDentistOptions(bookingState);
+                    break;
+
+                case 'dentist':
+                    // Handle dentist selection from text response
+                    const dentistMap = {
+                        'dr smith': 'Dr. Sarah Smith',
+                        'dr. smith': 'Dr. Sarah Smith',
+                        'michael chen': 'Dr. Michael Chen',
+                        'dr chen': 'Dr. Michael Chen',
+                        'dr. chen': 'Dr. Michael Chen',
+                        'priya patel': 'Dr. Priya Patel',
+                        'dr patel': 'Dr. Priya Patel',
+                        'dr. patel': 'Dr. Priya Patel',
+                        'james williams': 'Dr. James Williams',
+                        'dr williams': 'Dr. James Williams',
+                        'dr. williams': 'Dr. James Williams',
+                        'any': 'Any available'
+                    };
+
+                    if (dentistMap[msg]) {
+                        bookingState.preferredDentist = dentistMap[msg];
+                        bookingState.dentistLabel = dentistMap[msg];
+                    }
+                    bookingState.step = 'date';
+                    storeBookingState(bookingState);
+                    showDateOptions(bookingState);
+                    break;
+
+                case 'date':
+                    // Handle date from text - extract ISO date
+                    const dateMatch = msg.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})|(\d{4}-\d{2}-\d{2})/);
+                    if (dateMatch) {
+                        let dateStr;
+                        if (dateMatch[4]) {
+                            dateStr = dateMatch[4]; // Already YYYY-MM-DD
+                        } else {
+                            // Handle MM/DD/YY or MM/DD/YYYY
+                            const month = parseInt(dateMatch[1]);
+                            const day = parseInt(dateMatch[2]);
+                            const year = dateMatch[3].length === 2 ? 2000 + parseInt(dateMatch[3]) : parseInt(dateMatch[3]);
+                            dateStr = `${year}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+                        }
+                        bookingState.date = dateStr;
+                    }
+                    bookingState.step = 'time';
+                    storeBookingState(bookingState);
+                    showTimeOptions(bookingState);
+                    break;
+
+                case 'time':
+                    // Handle time from text
+                    const timeMatch = msg.match(/(\d{1,2}):?(\d{0,2})\s?(am|pm)?/i);
+                    if (timeMatch) {
+                        let hour = parseInt(timeMatch[1]);
+                        const minute = timeMatch[2] ? parseInt(timeMatch[2]) : 0;
+                        const ampm = timeMatch[3];
+
+                        if (ampm && ampm.toLowerCase() === 'pm' && hour < 12) {
+                            hour += 12;
+                        } else if (ampm && ampm.toLowerCase() === 'am' && hour === 12) {
+                            hour = 0;
+                        }
+
+                        const paddedHour = hour.toString().padStart(2, '0');
+                        const paddedMinute = minute.toString().padStart(2, '0');
+                        bookingState.time = `${paddedHour}:${paddedMinute}`;
+                    }
+                    bookingState.step = 'confirm';
+                    storeBookingState(bookingState);
+                    confirmAppointment(bookingState);
+                    break;
+            }
+
+            return 'Got it! I\'ll continue with your appointment booking.';
+        }
+
+        function handleUserMessage(message, startBooking = false) {
             if (!message.trim()) return;
 
             addMessage(message, true);
@@ -758,6 +1334,50 @@ All our doctors are board-certified and committed to continuing education.`
             // Simulate bot thinking
             setTimeout(() => {
                 typingDiv.remove();
+
+                // If we're in the middle of a booking flow, continue it
+                if (startBooking === true) {
+                    // This means we already started collecting booking info
+                    // and the user is responding to our questions
+                    const response = continueBookingFlow(startBooking.data, message);
+                    addMessage(response, false, true);
+                    showQuickReplies();
+
+                    // Store chat message for admin
+                    state.messages.unshift({
+                        id: generateId(),
+                        name: 'Chat Visitor',
+                        email: 'unknown',
+                        message: message,
+                        botResponse: response,
+                        timestamp: new Date().toISOString(),
+                        status: 'unread'
+                    });
+                    saveMessages();
+
+                    // Send email notification for chat
+                    sendChatMessageToEmail({
+                        name: 'Chat Visitor',
+                        email: 'unknown',
+                        message: message,
+                        timestamp: new Date().toISOString()
+                    });
+
+                    if (state.isAdminLoggedIn && typeof renderMessages === 'function') {
+                        renderMessages();
+                    }
+                    return;
+                }
+
+                // Normal flow - check for booking request
+                const msgLower = message.toLowerCase();
+
+                // Check if user wants to book
+                if (/^book|schedule|appointment/i.test(msgLower)) {
+                    startBookingFlow(message);
+                    return;
+                }
+
                 const response = getBotResponse(message);
                 addMessage(response, false, true);
                 showQuickReplies();
@@ -788,19 +1408,60 @@ All our doctors are board-certified and committed to continuing education.`
             }, 800 + Math.random() * 500);
         }
 
-        // Quick reply buttons
-        chatMessages.addEventListener('click', (e) => {
+        // Quick reply buttons (attached to chatQuickReplies container where buttons are rendered)
+        chatQuickReplies?.addEventListener('click', (e) => {
             const quickReply = e.target.closest('.quick-reply');
             if (quickReply) {
                 const reply = quickReply.dataset.reply;
+
+                // Check if we're in a booking flow
+                const bookingState = getBookingState();
+                const inBookingFlow = bookingState && bookingState.step;
+
                 const responses = {
                     services: 'What services do you offer?',
                     booking: 'I want to book an appointment',
                     hours: 'What are your office hours?',
                     insurance: 'Do you accept insurance?',
-                    emergency: 'I have a dental emergency'
+                    emergency: 'I have a dental emergency',
                 };
-                handleUserMessage(responses[reply]);
+
+                // Handle "booking" quick reply - always restart flow
+                if (reply === 'booking') {
+                    sessionStorage.removeItem('smilecare_booking_state');
+                    handleUserMessage('I want to book an appointment');
+                    return;
+                }
+
+                if (inBookingFlow) {
+                    // Continue existing booking flow based on current step
+                    const msg = responses[reply] || reply;
+                    if (bookingState.step === 'service') {
+                        // Service selection
+                        continueBookingFlow(bookingState, reply);
+                    } else if (bookingState.step === 'dentist') {
+                        // Dentist selection
+                        handleDentistSelection(reply);
+                    } else if (bookingState.step === 'date') {
+                        // Date selection
+                        handleDateSelection(reply);
+                    } else if (bookingState.step === 'time') {
+                        // Time selection
+                        handleTimeSelection(reply);
+                    } else if (bookingState.step === 'confirm') {
+                        // Confirmation
+                        if (reply === 'confirm-yes') {
+                            finalizeAppointment(bookingState);
+                        } else {
+                            // Reset and restart
+                            sessionStorage.removeItem('smilecare_booking_state');
+                            startBookingFlow('I want to book an appointment');
+                        }
+                    }
+                } else {
+                    // Normal flow - not in booking
+                    handleUserMessage(responses[reply] || reply);
+                }
             }
         });
 
@@ -819,6 +1480,11 @@ All our doctors are board-certified and committed to continuing education.`
             chatWidget.classList.toggle('collapsed', !isChatOpen);
             chatToggle.setAttribute('aria-expanded', isChatOpen);
             chatToggle.querySelector('svg').style.transform = isChatOpen ? 'rotate(0deg)' : 'rotate(180deg)';
+
+            // Clear booking state when chat is closed
+            if (!isChatOpen) {
+                sessionStorage.removeItem('smilecare_booking_state');
+            }
         });
 
         // Initial welcome message and quick replies
